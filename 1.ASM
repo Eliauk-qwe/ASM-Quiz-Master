@@ -351,6 +351,124 @@ ReviewAddr5    DB '    Register Indirect - MOV AX, [BX]$'
 ReviewAddr6    DB '    Based Indexed - MOV AX, [BX+SI]$'
 
 ; ============================================================================
+; MULTIMEDIA - Sound Frequencies and Animation Data
+; ============================================================================
+; Musical note frequencies (Hz values)
+NOTE_C4   EQU 262   ; C (Do)
+NOTE_D4   EQU 294   ; D (Re)
+NOTE_E4   EQU 330   ; E (Mi)
+NOTE_F4   EQU 349   ; F (Fa)
+NOTE_G4   EQU 392   ; G (Sol)
+NOTE_A4   EQU 440   ; A (La)
+NOTE_B4   EQU 494   ; B (Si)
+NOTE_C5   EQU 523   ; C5 (High Do)
+
+; Note durations (longer for clearer sound)
+DURATION_SHORT  EQU 8
+DURATION_MEDIUM EQU 12
+DURATION_LONG   EQU 18
+
+; Melody data - Welcome melody (C-E-G-C5)
+WelcomeMelody  DB 4              ; Number of notes
+               DW NOTE_C4, DURATION_MEDIUM
+               DW NOTE_E4, DURATION_MEDIUM
+               DW NOTE_G4, DURATION_MEDIUM
+               DW NOTE_C5, DURATION_LONG
+
+; Success melody (G-C5-G-C5)
+SuccessMelody  DB 4
+               DW NOTE_G4, DURATION_SHORT
+               DW NOTE_C5, DURATION_SHORT
+               DW NOTE_G4, DURATION_SHORT
+               DW NOTE_C5, DURATION_MEDIUM
+
+; Error melody (C-A-F-D descending)
+ErrorMelody    DB 4
+               DW NOTE_C4, DURATION_SHORT
+               DW NOTE_A4, DURATION_SHORT
+               DW NOTE_F4, DURATION_SHORT
+               DW NOTE_D4, DURATION_MEDIUM
+
+; Click sound (single quick note)
+ClickMelody    DB 1
+               DW NOTE_G4, DURATION_SHORT
+
+; Animation delay counter
+AnimDelay      DB 0
+
+; ============================================================================
+; ENHANCED FEATURES DATA
+; ============================================================================
+
+; Timer and countdown
+TimeRemaining  DB 15           ; Seconds remaining for current question
+TimerEnabled   DB 1            ; 1 = timer on, 0 = timer off
+
+; Progress tracking
+CurrentProgress DB 0           ; Current question in quiz (1-5)
+QuestionStatus  DB 10 DUP(0)  ; 0=not answered, 1=correct, 2=wrong
+
+; Achievement tracking
+Achievement1   DB 0            ; Perfect Score (100)
+Achievement2   DB 0            ; Quick Learner (5 in a row)
+Achievement3   DB 0            ; All Categories
+ConsecutiveCorrect DB 0       ; Track consecutive correct answers
+CategoriesCompleted DB 0       ; Bit flags for categories
+
+; History/Statistics (last 5 scores)
+HistoryCount   DB 0            ; Number of history entries
+History1       DB 0            ; Score 1
+History2       DB 0            ; Score 2  
+History3       DB 0            ; Score 3
+History4       DB 0            ; Score 4
+History5       DB 0            ; Score 5
+HistoryDate1   DB 'Test 1$'
+HistoryDate2   DB 'Test 2$'
+HistoryDate3   DB 'Test 3$'
+HistoryDate4   DB 'Test 4$'
+HistoryDate5   DB 'Test 5$'
+
+; Animation symbols
+CheckMark      DB ' ', 1Bh, '$'    ; ✓ symbol (use arrow)
+CrossMark      DB ' X $'            ; ✗ symbol
+SpinChars      DB '|/-\$'          ; Spinning animation
+ProgressFull   DB 219, '$'         ; █ full block
+ProgressEmpty  DB 176, '$'         ; ░ light block
+
+; New menu strings
+MenuOpt6       DB '   6. Review Wrong Questions$'
+MenuOpt7       DB '   7. View Achievements$'
+MenuOpt8       DB '   8. View Statistics$'
+
+; Achievement messages
+AchieveTitle   DB '|                       ACHIEVEMENTS                         |$'
+Achieve1Msg    DB '  [ ] Perfect Score - Get 100 points$'
+Achieve1Got    DB '  [', 1Bh, '] Perfect Score - Get 100 points$'
+Achieve2Msg    DB '  [ ] Quick Learner - 5 correct in a row$'
+Achieve2Got    DB '  [', 1Bh, '] Quick Learner - 5 correct in a row$'
+Achieve3Msg    DB '  [ ] Category Master - Complete all categories$'
+Achieve3Got    DB '  [', 1Bh, '] Category Master - Complete all categories$'
+NewAchieveMsg  DB '  *** NEW ACHIEVEMENT UNLOCKED! ***$'
+
+; Statistics strings
+StatsTitle     DB '|                       STATISTICS                           |$'
+StatsTotalTests DB '  Total Tests Completed : $'
+StatsBestScore  DB '  Best Score            : $'
+StatsAvgScore   DB '  Average Score         : $'
+
+; Progress bar strings
+ProgressLabel  DB '  Progress: [$'
+ProgressEnd    DB '] $'
+
+; Timer strings
+TimerLabel     DB '  Time: $'
+TimerSec       DB ' sec$'
+
+; Wrong questions review
+ReviewWrongTitle DB '|                   REVIEW WRONG QUESTIONS                   |$'
+NoWrongMsg      DB '  Great! No wrong questions to review.$'
+
+; ============================================================================
 ; CODE SEGMENT
 ; ============================================================================
 .CODE
@@ -370,6 +488,9 @@ MainLoop:
     ; Get user choice
     mov ah, 01h
     int 21h
+    
+    ; Beep on keypress
+    call Beep
     
     ; Process choice
     cmp al, '1'
@@ -396,9 +517,28 @@ CheckOpt4:
     jmp MainLoop
     
 CheckOpt5:
+CheckOpt5:
     cmp al, '5'
-    jne CheckOpt0
+    jne CheckOpt6
     call ShowHelp
+    jmp MainLoop
+    
+CheckOpt6:
+    cmp al, '6'
+    jne CheckOpt7
+    call ReviewWrongQuestions
+    jmp MainLoop
+    
+CheckOpt7:
+    cmp al, '7'
+    jne CheckOpt8
+    call ShowAchievements
+    jmp MainLoop
+    
+CheckOpt8:
+    cmp al, '8'
+    jne CheckOpt0
+    call ShowStatistics
     jmp MainLoop
     
 CheckOpt0:
@@ -422,24 +562,93 @@ ExitProgram:
 MAIN ENDP
 
 ; ============================================================================
-; ShowWelcome - Display welcome screen
+; ShowWelcome - Display welcome screen with animation and sound
 ; ============================================================================
 ShowWelcome PROC
     call ClearScreen
     call NewLine
     
-    ; Top border
+    ; Play welcome melody
+    call WelcomeSound
+    
+    ; Top border with animation
     lea dx, WelcomeBorder1
     mov bl, COLOR_BORDER
     call PrintColorLine
+    call ShortDelay
     call NewLine
     
     lea dx, WelcomeBorder2
     mov bl, COLOR_BORDER
     call PrintColorLine
+    call ShortDelay
     call NewLine
     
-    ; Title
+    ; Title with animation - blink effect
+    mov cx, 3
+BlinkTitle:
+    push cx
+    
+    ; Show title
+    lea dx, WelcomeTitle1
+    mov bl, COLOR_TITLE
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, WelcomeTitle2
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    call NewLine
+    
+    call ShortDelay
+    
+    ; Move cursor back up 2 lines and clear
+    mov ah, 03h
+    mov bh, 0
+    int 10h
+    sub dh, 2
+    mov ah, 02h
+    int 10h
+    
+    ; Print spaces to clear
+    mov cx, 60
+    mov ah, 09h
+    mov al, ' '
+    mov bh, 0
+    mov bl, 07h
+    int 10h
+    
+    ; Next line
+    mov ah, 03h
+    mov bh, 0
+    int 10h
+    inc dh
+    mov dl, 0
+    mov ah, 02h
+    int 10h
+    
+    mov cx, 60
+    mov ah, 09h
+    mov al, ' '
+    mov bh, 0
+    mov bl, 07h
+    int 10h
+    
+    ; Move cursor back
+    mov ah, 03h
+    mov bh, 0
+    int 10h
+    sub dh, 1
+    mov dl, 0
+    mov ah, 02h
+    int 10h
+    
+    call ShortDelay
+    
+    pop cx
+    loop BlinkTitle
+    
+    ; Final display
     lea dx, WelcomeTitle1
     mov bl, COLOR_TITLE
     call PrintColorLine
@@ -479,6 +688,7 @@ ShowWelcome PROC
     call PrintColorLine
     
     call WaitKey
+    call Beep
     ret
 ShowWelcome ENDP
 
@@ -530,6 +740,21 @@ MainMenu PROC
     call NewLine
     
     lea dx, MenuOpt5
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, MenuOpt6
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, MenuOpt7
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, MenuOpt8
     mov bl, COLOR_INFO
     call PrintColorLine
     call NewLine
@@ -676,6 +901,7 @@ InitQuiz PROC
     mov CorrectCount, 0
     mov WrongCount, 0
     mov CurrentQNum, 0
+    mov CurrentProgress, 0
     
     ; Clear wrong list
     push cx
@@ -686,6 +912,15 @@ ClearWrongLoop:
     mov byte ptr [si], 0
     inc si
     loop ClearWrongLoop
+    
+    ; Clear question status
+    mov cx, 10
+    lea si, QuestionStatus
+ClearStatusLoop:
+    mov byte ptr [si], 0
+    inc si
+    loop ClearStatusLoop
+    
     pop si
     pop cx
     ret
@@ -697,25 +932,35 @@ InitQuiz ENDP
 StartRegisterQuiz PROC
     call InitQuiz
     
+    mov CurrentProgress, 1
     mov CurrentQNum, 1
     mov al, 1
     call AskQuestion
     
+    mov CurrentProgress, 2
     mov CurrentQNum, 2
     mov al, 2
     call AskQuestion
     
+    mov CurrentProgress, 3
     mov CurrentQNum, 3
     mov al, 3
     call AskQuestion
     
+    mov CurrentProgress, 4
     mov CurrentQNum, 4
     mov al, 4
     call AskQuestion
     
+    mov CurrentProgress, 5
     mov CurrentQNum, 5
     mov al, 5
     call AskQuestion
+    
+    ; Mark category as completed (bit 0)
+    mov al, CategoriesCompleted
+    or al, 00000001b
+    mov CategoriesCompleted, al
     
     call ShowResult
     ret
@@ -747,6 +992,11 @@ StartInterruptQuiz PROC
     mov al, 10
     call AskQuestion
     
+    ; Mark category as completed (bit 1)
+    mov al, CategoriesCompleted
+    or al, 00000010b
+    mov CategoriesCompleted, al
+    
     call ShowResult
     ret
 StartInterruptQuiz ENDP
@@ -776,6 +1026,11 @@ StartInstructionQuiz PROC
     mov CurrentQNum, 15
     mov al, 15
     call AskQuestion
+    
+    ; Mark category as completed (bit 2)
+    mov al, CategoriesCompleted
+    or al, 00000100b
+    mov CategoriesCompleted, al
     
     call ShowResult
     ret
@@ -807,6 +1062,11 @@ StartAddressQuiz PROC
     mov al, 20
     call AskQuestion
     
+    ; Mark category as completed (bit 3)
+    mov al, CategoriesCompleted
+    or al, 00001000b
+    mov CategoriesCompleted, al
+    
     call ShowResult
     ret
 StartAddressQuiz ENDP
@@ -836,6 +1096,11 @@ StartMixedQuiz PROC
     mov CurrentQNum, 2
     mov al, 2
     call AskQuestion
+    
+    ; Mark category as completed (bit 4)
+    mov al, CategoriesCompleted
+    or al, 00010000b
+    mov CategoriesCompleted, al
     
     call ShowResult
     ret
@@ -886,6 +1151,15 @@ SpaceLoop:
     mov bl, COLOR_BORDER
     call PrintColorLine
     call NewLine
+    
+    ; Show progress bar
+    pop ax
+    push ax
+    mov bl, TotalQuestions
+    call ShowProgressBar
+    
+    ; Show question status
+    call ShowQuestionStatus
     call NewLine
     
     ; Get question number and display appropriate question
@@ -1565,6 +1839,20 @@ DoCheck:
     jne WrongAnswer
     
     ; Correct answer
+    call SuccessSound
+    
+    ; Update consecutive correct count
+    inc ConsecutiveCorrect
+    
+    ; Update question status (mark as correct)
+    pop ax
+    push ax
+    dec al  ; Convert to 0-based index
+    mov ah, 0
+    lea bx, QuestionStatus
+    add bx, ax
+    mov byte ptr [bx], 1
+    
     call NewLine
     call NewLine
     lea dx, CorrectMsg
@@ -1577,6 +1865,23 @@ DoCheck:
     
 WrongAnswer:
     ; Wrong answer
+    call ErrorSound
+    
+    ; Reset consecutive correct count
+    mov ConsecutiveCorrect, 0
+    
+    ; Update question status (mark as wrong)
+    pop ax
+    push ax
+    dec al
+    mov ah, 0
+    lea bx, QuestionStatus
+    add bx, ax
+    mov byte ptr [bx], 2
+    pop ax
+    inc al
+    push ax
+    
     call NewLine
     call NewLine
     lea dx, WrongMsg
@@ -1764,6 +2069,12 @@ NextWrongNum:
     
 NoWrongQuestions:
     call NewLine
+    
+    ; Save to history
+    call SaveToHistory
+    
+    ; Check for achievements
+    call CheckAchievements
     
     ; Bottom border
     lea dx, MenuBorder
@@ -2619,6 +2930,180 @@ ByteToStr ENDP
 ; ============================================================================
 
 ; ============================================================================
+; PlaySound - Play a single tone through PC speaker
+; Input: BX = frequency (Hz), CX = duration (in loops)
+; ============================================================================
+PlaySound PROC
+    push ax
+    push bx
+    push cx
+    push dx
+    
+    ; Check if frequency is 0 (rest/silence)
+    cmp bx, 0
+    je SoundEnd
+    
+    ; Turn on speaker
+    in al, 61h
+    or al, 03h
+    out 61h, al
+    
+    ; Set up timer chip (8253/8254)
+    mov al, 0B6h
+    out 43h, al
+    
+    ; Calculate divisor = 1193180 / frequency
+    ; Save CX (duration)
+    push cx
+    
+    mov dx, 12h      ; High word of 1193180
+    mov ax, 34DCh    ; Low word
+    div bx           ; DX:AX / BX -> AX = quotient
+    
+    ; Send divisor to timer
+    out 42h, al      ; Low byte
+    mov al, ah
+    out 42h, al      ; High byte
+    
+    ; Restore duration
+    pop cx
+    
+    ; Delay based on CX - make it longer for audible notes
+SoundDelay:
+    push cx
+    mov cx, 0FFFFh   ; Longer delay for each tick
+InnerDelay:
+    nop
+    loop InnerDelay
+    pop cx
+    dec cx
+    cmp cx, 0
+    jne SoundDelay
+    
+SoundEnd:
+    ; Turn off speaker
+    in al, 61h
+    and al, 0FCh
+    out 61h, al
+    
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+PlaySound ENDP
+
+; ============================================================================
+; PlayMelody - Play a sequence of notes
+; Input: SI = pointer to melody data
+; Melody format: BYTE count, then count pairs of WORD frequency, WORD duration
+; ============================================================================
+PlayMelody PROC
+    push ax
+    push bx
+    push cx
+    push si
+    
+    ; Get number of notes
+    mov cl, [si]
+    mov ch, 0
+    inc si
+    
+PlayNextNote:
+    cmp cx, 0
+    je MelodyDone
+    
+    ; Get frequency (WORD)
+    mov bx, [si]
+    inc si
+    inc si
+    
+    ; Get duration (WORD)
+    push cx
+    mov cx, [si]
+    inc si
+    inc si
+    
+    ; Play the note
+    call PlaySound
+    
+    ; Longer pause between notes for clarity
+    push cx
+    mov cx, 3
+    mov bx, 0  ; Silence
+    call PlaySound
+    pop cx
+    
+    pop cx
+    dec cx
+    jmp PlayNextNote
+    
+MelodyDone:
+    pop si
+    pop cx
+    pop bx
+    pop ax
+    ret
+PlayMelody ENDP
+
+; ============================================================================
+; Beep - Quick beep sound (single note)
+; ============================================================================
+Beep PROC
+    push si
+    lea si, ClickMelody
+    call PlayMelody
+    pop si
+    ret
+Beep ENDP
+
+; ============================================================================
+; SuccessSound - Play success melody
+; ============================================================================
+SuccessSound PROC
+    push si
+    lea si, SuccessMelody
+    call PlayMelody
+    pop si
+    ret
+SuccessSound ENDP
+
+; ============================================================================
+; ErrorSound - Play error melody
+; ============================================================================
+ErrorSound PROC
+    push si
+    lea si, ErrorMelody
+    call PlayMelody
+    pop si
+    ret
+ErrorSound ENDP
+
+; ============================================================================
+; WelcomeSound - Play welcome melody
+; ============================================================================
+WelcomeSound PROC
+    push si
+    lea si, WelcomeMelody
+    call PlayMelody
+    pop si
+    ret
+WelcomeSound ENDP
+
+; ============================================================================
+; ShortDelay - Short delay for animation
+; ============================================================================
+ShortDelay PROC
+    push cx
+    mov cx, 0FFFFh
+DelayLoop:
+    nop
+    loop DelayLoop
+    pop cx
+    ret
+ShortDelay ENDP
+
+; ============================================================================
 ; ClearScreen - Clear screen and reset cursor
 ; ============================================================================
 ClearScreen PROC
@@ -2818,6 +3303,592 @@ PrintTwoDigit PROC
     pop ax
     ret
 PrintTwoDigit ENDP
+
+; ============================================================================
+; ENHANCED FEATURES PROCEDURES
+; ============================================================================
+
+; ============================================================================
+; ShowProgressBar - Display progress bar
+; Input: AL = current, BL = total
+; ============================================================================
+ShowProgressBar PROC
+    push ax
+    push bx
+    push cx
+    push dx
+    
+    lea dx, ProgressLabel
+    push bx
+    mov bl, COLOR_HINT
+    call PrintColorLine
+    pop bx
+    
+    ; Calculate filled blocks = (current * 10) / total
+    push bx
+    mov ah, 0
+    mov bl, 10
+    mul bl
+    pop bx
+    div bl
+    mov cl, al  ; CL = filled blocks
+    
+    ; Draw filled part
+    mov ch, 0
+DrawFilled:
+    cmp cx, 0
+    je DrawEmpty
+    push cx
+    mov ah, 02h
+    mov dl, 219  ; █
+    int 21h
+    pop cx
+    dec cx
+    jmp DrawFilled
+    
+DrawEmpty:
+    ; Draw empty part (10 - filled)
+    mov cl, 10
+    sub cl, al
+    mov ch, 0
+DrawEmptyLoop:
+    cmp cx, 0
+    je ProgressDone
+    push cx
+    mov ah, 02h
+    mov dl, 176  ; ░
+    int 21h
+    pop cx
+    dec cx
+    jmp DrawEmptyLoop
+    
+ProgressDone:
+    lea dx, ProgressEnd
+    push bx
+    mov bl, COLOR_HINT
+    call PrintColorLine
+    pop bx
+    
+    ; Show percentage
+    pop dx
+    push dx
+    mov al, dl  ; current
+    mov ah, 0
+    mov bl, 100
+    mul bl
+    pop bx
+    push bx
+    div bl
+    call PrintNumber
+    
+    mov ah, 02h
+    mov dl, '%'
+    int 21h
+    
+    call NewLine
+    
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+ShowProgressBar ENDP
+
+; ============================================================================
+; ShowQuestionStatus - Display question status indicators
+; ============================================================================
+ShowQuestionStatus PROC
+    push ax
+    push bx
+    push cx
+    push si
+    
+    mov ah, 02h
+    mov dl, ' '
+    int 21h
+    mov dl, ' '
+    int 21h
+    
+    ; Show status for each question
+    lea si, QuestionStatus
+    mov cl, TotalQuestions
+    mov ch, 0
+    
+ShowStatusLoop:
+    cmp cx, 0
+    je StatusDone
+    
+    mov al, [si]
+    cmp al, 0
+    je ShowNotAnswered
+    cmp al, 1
+    je ShowCorrect
+    
+ShowWrong:
+    mov ah, 02h
+    mov dl, 'X'
+    int 21h
+    jmp NextStatus
+    
+ShowCorrect:
+    mov ah, 02h
+    mov dl, 1Bh  ; →
+    int 21h
+    jmp NextStatus
+    
+ShowNotAnswered:
+    mov ah, 02h
+    mov dl, 'O'
+    int 21h
+    
+NextStatus:
+    inc si
+    dec cx
+    jmp ShowStatusLoop
+    
+StatusDone:
+    call NewLine
+    
+    pop si
+    pop cx
+    pop bx
+    pop ax
+    ret
+ShowQuestionStatus ENDP
+
+; ============================================================================
+; ReviewWrongQuestions - Review all wrong questions
+; ============================================================================
+ReviewWrongQuestions PROC
+    call ClearScreen
+    call NewLine
+    
+    ; Check if there are wrong questions
+    cmp WrongCount, 0
+    jne HasWrong
+    
+    ; No wrong questions
+    lea dx, MenuBorder
+    mov bl, COLOR_BORDER
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, ReviewWrongTitle
+    mov bl, COLOR_TITLE
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, MenuBorder
+    mov bl, COLOR_BORDER
+    call PrintColorLine
+    call NewLine
+    call NewLine
+    
+    lea dx, NoWrongMsg
+    mov bl, COLOR_SUCCESS
+    call PrintColorLine
+    call NewLine
+    call NewLine
+    
+    lea dx, PressKeyMsg
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    call WaitKey
+    ret
+    
+HasWrong:
+    ; Review each wrong question
+    mov cl, WrongCount
+    mov ch, 0
+    lea si, WrongList
+    
+ReviewWrongLoop:
+    cmp cx, 0
+    je ReviewWrongDone
+    
+    push cx
+    push si
+    
+    mov al, [si]
+    cmp al, 0
+    je SkipThisWrong
+    
+    ; Ask this question again
+    call AskQuestion
+    
+SkipThisWrong:
+    pop si
+    pop cx
+    inc si
+    dec cx
+    jmp ReviewWrongLoop
+    
+ReviewWrongDone:
+    ret
+ReviewWrongQuestions ENDP
+
+; ============================================================================
+; ShowAchievements - Display achievement status
+; ============================================================================
+ShowAchievements PROC
+    call ClearScreen
+    call NewLine
+    
+    lea dx, MenuBorder
+    mov bl, COLOR_BORDER
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, AchieveTitle
+    mov bl, COLOR_TITLE
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, MenuBorder
+    mov bl, COLOR_BORDER
+    call PrintColorLine
+    call NewLine
+    call NewLine
+    
+    ; Achievement 1 - Perfect Score
+    cmp Achievement1, 0
+    je ShowAch1Empty
+    lea dx, Achieve1Got
+    mov bl, COLOR_SUCCESS
+    call PrintColorLine
+    jmp Ach2
+ShowAch1Empty:
+    lea dx, Achieve1Msg
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    
+Ach2:
+    call NewLine
+    
+    ; Achievement 2 - Quick Learner
+    cmp Achievement2, 0
+    je ShowAch2Empty
+    lea dx, Achieve2Got
+    mov bl, COLOR_SUCCESS
+    call PrintColorLine
+    jmp Ach3
+ShowAch2Empty:
+    lea dx, Achieve2Msg
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    
+Ach3:
+    call NewLine
+    
+    ; Achievement 3 - Category Master
+    cmp Achievement3, 0
+    je ShowAch3Empty
+    lea dx, Achieve3Got
+    mov bl, COLOR_SUCCESS
+    call PrintColorLine
+    jmp AchDone
+ShowAch3Empty:
+    lea dx, Achieve3Msg
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    
+AchDone:
+    call NewLine
+    call NewLine
+    
+    lea dx, MenuBorder
+    mov bl, COLOR_BORDER
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, PressKeyMsg
+    mov bl, COLOR_SUCCESS
+    call PrintColorLine
+    call WaitKey
+    ret
+ShowAchievements ENDP
+
+; ============================================================================
+; ShowStatistics - Display quiz statistics
+; ============================================================================
+ShowStatistics PROC
+    call ClearScreen
+    call NewLine
+    
+    lea dx, MenuBorder
+    mov bl, COLOR_BORDER
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, StatsTitle
+    mov bl, COLOR_TITLE
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, MenuBorder
+    mov bl, COLOR_BORDER
+    call PrintColorLine
+    call NewLine
+    call NewLine
+    
+    ; Total tests
+    lea dx, StatsTotalTests
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    mov al, HistoryCount
+    call PrintNumber
+    call NewLine
+    
+    ; Best score
+    lea dx, StatsBestScore
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    call FindBestScore
+    call PrintNumber
+    call NewLine
+    
+    ; Average score
+    lea dx, StatsAvgScore
+    mov bl, COLOR_INFO
+    call PrintColorLine
+    call CalculateAverage
+    call PrintNumber
+    call NewLine
+    call NewLine
+    
+    ; Show history
+    cmp HistoryCount, 0
+    je NoHistory
+    
+    mov cl, HistoryCount
+    mov ch, 0
+    lea si, History1
+    
+ShowHistoryLoop:
+    cmp cx, 0
+    je HistoryDone
+    
+    push cx
+    push si
+    
+    mov ah, 02h
+    mov dl, ' '
+    int 21h
+    mov dl, ' '
+    int 21h
+    
+    mov al, [si]
+    call PrintNumber
+    
+    mov ah, 02h
+    mov dl, ' '
+    int 21h
+    mov dl, 'p'
+    int 21h
+    mov dl, 't'
+    int 21h
+    mov dl, 's'
+    int 21h
+    
+    call NewLine
+    
+    pop si
+    pop cx
+    inc si
+    dec cx
+    jmp ShowHistoryLoop
+    
+NoHistory:
+    lea dx, NoScoreMsg
+    mov bl, COLOR_HINT
+    call PrintColorLine
+    call NewLine
+    
+HistoryDone:
+    call NewLine
+    
+    lea dx, MenuBorder
+    mov bl, COLOR_BORDER
+    call PrintColorLine
+    call NewLine
+    
+    lea dx, PressKeyMsg
+    mov bl, COLOR_SUCCESS
+    call PrintColorLine
+    call WaitKey
+    ret
+ShowStatistics ENDP
+
+; ============================================================================
+; FindBestScore - Find best score in history
+; Output: AL = best score
+; ============================================================================
+FindBestScore PROC
+    push bx
+    push cx
+    
+    mov al, 0
+    cmp HistoryCount, 0
+    je BestDone
+    
+    mov cl, HistoryCount
+    mov ch, 0
+    lea bx, History1
+    
+FindBestLoop:
+    cmp [bx], al
+    jbe NotBetter
+    mov al, [bx]
+NotBetter:
+    inc bx
+    loop FindBestLoop
+    
+BestDone:
+    pop cx
+    pop bx
+    ret
+FindBestScore ENDP
+
+; ============================================================================
+; CalculateAverage - Calculate average score
+; Output: AL = average
+; ============================================================================
+CalculateAverage PROC
+    push bx
+    push cx
+    push dx
+    
+    mov ax, 0
+    cmp HistoryCount, 0
+    je AvgDone
+    
+    ; Sum all scores
+    mov cl, HistoryCount
+    mov ch, 0
+    lea bx, History1
+    
+SumLoop:
+    mov dl, [bx]
+    add al, dl
+    inc bx
+    loop SumLoop
+    
+    ; Divide by count
+    mov ah, 0
+    mov bl, HistoryCount
+    div bl
+    
+AvgDone:
+    pop dx
+    pop cx
+    pop bx
+    ret
+CalculateAverage ENDP
+
+; ============================================================================
+; SaveToHistory - Save current score to history
+; ============================================================================
+SaveToHistory PROC
+    push ax
+    push bx
+    
+    ; Shift history if full
+    cmp HistoryCount, 5
+    jb AddToHistory
+    
+    ; Shift entries
+    mov al, History2
+    mov History1, al
+    mov al, History3
+    mov History2, al
+    mov al, History4
+    mov History3, al
+    mov al, History5
+    mov History4, al
+    
+    ; Add new score
+    mov al, ScoreValue
+    mov History5, al
+    jmp HistorySaved
+    
+AddToHistory:
+    ; Find position to add
+    mov bl, HistoryCount
+    mov bh, 0
+    lea si, History1
+    add si, bx
+    
+    mov al, ScoreValue
+    mov [si], al
+    
+    inc HistoryCount
+    
+HistorySaved:
+    pop bx
+    pop ax
+    ret
+SaveToHistory ENDP
+
+; ============================================================================
+; CheckAchievements - Check and unlock achievements
+; ============================================================================
+CheckAchievements PROC
+    push ax
+    
+    ; Check Achievement 1 - Perfect Score
+    cmp ScoreValue, 100
+    jne CheckAch2
+    cmp Achievement1, 0
+    jne CheckAch2
+    mov Achievement1, 1
+    call DisplayNewAchievement
+    
+CheckAch2:
+    ; Check Achievement 2 - Quick Learner (5 in a row)
+    cmp ConsecutiveCorrect, 5
+    jb CheckAch3
+    cmp Achievement2, 0
+    jne CheckAch3
+    mov Achievement2, 1
+    call DisplayNewAchievement
+    
+CheckAch3:
+    ; Check Achievement 3 - All Categories
+    mov al, CategoriesCompleted
+    cmp al, 00011111b  ; All 5 categories
+    jne AchieveDone
+    cmp Achievement3, 0
+    jne AchieveDone
+    mov Achievement3, 1
+    call DisplayNewAchievement
+    
+AchieveDone:
+    pop ax
+    ret
+CheckAchievements ENDP
+
+; ============================================================================
+; DisplayNewAchievement - Show achievement unlock message
+; ============================================================================
+DisplayNewAchievement PROC
+    push ax
+    push bx
+    push dx
+    
+    call NewLine
+    lea dx, NewAchieveMsg
+    mov bl, COLOR_TITLE
+    call PrintColorLine
+    call NewLine
+    call SuccessSound
+    call ShortDelay
+    call ShortDelay
+    
+    pop dx
+    pop bx
+    pop ax
+    ret
+DisplayNewAchievement ENDP
 
 ; ============================================================================
 ; END OF PROGRAM
